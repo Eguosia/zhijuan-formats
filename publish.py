@@ -1,7 +1,7 @@
 """Build a public, numeric, read-only feed. No original text, HTML, documents or account data are published."""
 from pathlib import Path as P
 import os,sys,json,time,hashlib,re,subprocess,datetime,concurrent.futures
-from urllib.parse import urlsplit,parse_qsl
+from urllib.parse import urlsplit,parse_qsl,unquote
 cache=P(os.environ.get('FORMAT_CACHE','.cache')).resolve()
 os.environ['ZJ_DISCOVERY_HOME']=str(cache/'data')
 os.environ['ZJ_DISCOVERY_STORE']=str(cache)
@@ -69,14 +69,39 @@ def convert(d):
   if not ret.returncode and len(ret.stdout)<=17000000 and ret.stdout[:2]==b'PK':return ret.stdout
  except (OSError,subprocess.SubprocessError):return
 
+def article_type(label,url):
+ # Match only known genre names. Do not publish arbitrary anchor or filename text.
+ def match(s):
+  for kind,pattern in [
+   ('系统综述',r'systematic review|系统综述|系统评价'),
+   ('Meta 分析',r'meta ?analys[ie]s|荟萃分析|meta ?分析'),
+   ('范围综述',r'scoping review|范围综述'),
+   ('病例报告',r'case reports?|病例报告|个案报告'),
+   ('研究方案',r'\bprotocol\b|研究方案'),
+   ('观点',r'\bperspectives?\b|观点|观点文章'),
+   ('社论',r'\beditorial\b|社论'),
+   ('读者来信',r'letter to (the )?editor|读者来信|致编辑的信'),
+   ('综述',r'\breview\b|综述'),
+   ('数据论文',r'data (article|paper)|数据论文'),
+   ('研究论文',r'(original|research) (research |scientific )?(article|paper)|原著|研究论文|论著'),
+   ('短篇报道',r'short communication|brief report|研究简报|短篇报道'),
+   ('快报',r'rapid communication|快报'),
+   ('技术报告',r'technical (note|report)|技术报告')]:
+   if re.search(pattern,s,re.I):return kind
+  return ''
+ text=re.sub(r'[_\s.-]+',' ',unquote(urlsplit(url).path.split('/')[-1]))
+ label=re.sub(r'[_\s.-]+',' ',label)
+ scope=match(label) or match(text) or '期刊论文'
+ for lang,pattern in [('英文',r'英文|\benglish\b'),('中文',r'中文|\bchinese\b')]:
+  if re.search(pattern,label+' '+text,re.I):return lang+' · '+scope
+ return scope
+
 def tighten(layout):
  if not layout:return None
  for p in layout['style'].values():
   if not p.get('line'):p.pop('rule',None)
  if layout['kind']=='journal':
-  if re.search('综述|review article',layout['scope'],re.I):layout['scope']='综述'
-  elif re.search('data article|数据论文',layout['scope'],re.I):layout['scope']='数据论文'
-  else:layout['scope']='期刊论文'
+  layout['scope']=article_type(layout['scope'],layout['url'])
  else:
   layout['scope']=(layout['degree']+' · ' if layout['degree']!='未注明' else '')+'学位论文'
  return layout if profile_ok(layout) else None
@@ -87,14 +112,26 @@ def refresh(feed,limit,renew):
  index=records()
  print('Registry entries',len(index),'including',sum(t.get('country')=='CN' and t.get('kind')=='journal' for t in index.values()),'Chinese journal leads',flush=True)
  if not index:raise RuntimeError('No registry data. Preserving previous feed.')
- existing={x['id']:x for x in feed['entries']}
+ existing={x['id']:dict(x) for x in feed['entries']}
  bundled=set(read(P('baseline.json'),[]))
  tried=read(cache/'checks.json',{})
  journals=read(DATA/'campus.json',{})
  now=int(time.time())
+ # Previously capped sources deserve a new pass after lifting the per-page limit.
+ extended=set()
+ for x in existing.values():
+  if x['kind']=='journal' and x['scope']=='期刊论文':
+   key=x['sourceKey']
+   if article_type('',x['url'])!='期刊论文':
+    x['scope']=article_type('',x['url'])
+    if key in index and key not in extended:extended.add(key)
  queue=order(index,tried,limit,now)
+ for key in sorted(extended):
+  if index[key] not in queue and index[key]['provider'] in ('DOAJ','高校官网'):queue.insert(0,index[key])
  if not queue and not existing:return
  stop=lambda:time.monotonic()-started>1450
+ known={}
+ for item in existing.values():known.setdefault((item['school'],item['scope']),set()).add(item['url'])
  def new(t):
   if stop():return
   found=[]
@@ -107,12 +144,17 @@ def refresh(feed,limit,renew):
     row=tighten(verified(t,hit))
     if row:entries.append(row)
    except (KeyError,ValueError,TypeError):pass
+  # Keep multiple genuine files distinguishable even when no subtype was stated.
+  scopes=[entry['scope'] for entry in entries]
+  for entry in entries:
+   if scopes.count(entry['scope'])>1 or known.get((entry['school'],entry['scope']),set())-{entry['url']}:
+    entry['scope']+=' · '+entry['sha'][:6]
   return t['key'],entries,found
  def revisit(t):
   if stop():return
   # Recheck the actual landing page, never guess a replacement URL.
   row={'kind':t['kind'],'key':t['sourceKey'],'name':t['school'],'url':t['origin']}
-  hits=discover(row,depth=1,stop=stop,converter=convert)
+  hits=discover(row,depth=1,stop=stop,converter=convert,target=t['url'] if t['url']!=t['origin'] else None)
   matched=[h for h in hits if h['url']==t['url']]
   if t['url']==t['origin']:matched=[h for h in hits if h['sha']==t['sha']]
   updated=[]

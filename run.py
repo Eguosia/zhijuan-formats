@@ -16,7 +16,7 @@ def order(rows,seen,limit,now):
   if when and now-when<28*86400:continue
   bins[(bool(when),label)].append(k)
  for group,keys in bins.items():keys.sort(key=lambda k:(seen.get(k,0),0 if rows[k]['provider']=='高校官网' else 1,k),reverse=True)
- pattern=['cnjournal','cnuniversity','journal','university','cnjournal','journal','cnuniversity','journal']
+ pattern=['cnjournal','cnuniversity','journal','university','cnjournal','cnjournal','cnuniversity','journal']
  result=[];rounds=0
  while len(result)<limit and any(bins.values()):
   for group in pattern:

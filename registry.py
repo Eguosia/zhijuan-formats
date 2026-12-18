@@ -85,8 +85,10 @@ def rescan(root=DATA,budget=20):
  if time.time()-last>14*86400:
   if fetch_pages(root,[('oa',i) for i in range(1,51)]) is not False and (root/'oa-1.json').exists():c['oa']=time.time()
  seq=list(dict.fromkeys(countries))
- for _ in range(budget):
-  cc=seq[c['index']%len(seq)];c['index']+=1
+ # Cover new Chinese campuses in every batch without starving the international rotation.
+ for position in range(budget):
+  if position%8==0:cc='cn'
+  else:cc=seq[c['index']%len(seq)];c['index']+=1
   page=c['pages'].get(cc,1)
   # Skip fresh pages in the current region, then resume the first unseen page.
   while page<500:

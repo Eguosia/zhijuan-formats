@@ -115,7 +115,7 @@ def score(url,name,kind):
   if re.search('下载|模板|稿件格式|投稿须知|author guidelines|manuscript preparation|files for authors|author instructions|資源下載|подачи',name,re.I):return 10
   if re.search('作者|author|投稿|撰稿|征稿|写作|guidelines|submission|instrucciones|normas|diretrizes|指南|编辑部|downloads',name,re.I):return 7
  return 0
-def discover(row,depth=4,stop=lambda:False,journals=None,converter=None):
+def discover(row,depth=4,stop=lambda:False,journals=None,converter=None,target=None):
  kind=row['kind']
  starts=list(dict.fromkeys(filter(None,[public(row.get('guide')),public(row.get('url'))])))
  if not starts:return []
@@ -145,8 +145,9 @@ def discover(row,depth=4,stop=lambda:False,journals=None,converter=None):
    if bad.search(key):continue
    if re.search(r'\.do[tc]x\b|\.doc\b|download(?:attach)?[.](?:jsp|asp|php)|filedown|/fileup/|/downloadfile|filedownload|download[.]do|downloadwebfiles|/attachment|下载附件|附件下载|\.docx\?',key+' '+url,re.I) or re.search('word.{0,19}template|template.{0,19}word',key,re.I):
     if formatHint.search(key) and (kind=='journal' or writing.search(key)):
+     if target and target!=url:continue
      sources.add(url)
-     if len(sources)>7:continue
+     if len(sources)>12:continue
      try:
       if stop():return []
       f,payload=get(url,16000000,permitted)
