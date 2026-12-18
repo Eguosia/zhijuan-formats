@@ -1,0 +1,14 @@
+.cache/
+__pycache__/
+*.doc
+*.docx
+*.dotx
+*.zip
+*.html
+.env
+*.key
+*.pem
+*.p8
+*.p12
+.DS_Store
+incoming/
