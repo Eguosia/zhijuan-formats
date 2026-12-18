@@ -1,0 +1,84 @@
+name: Verify and refresh public formats
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 1,7,13,19 * * *'
+  push:
+    branches: [main]
+    paths: ['*.py', 'Dockerfile', '.github/workflows/refresh.yml']
+permissions:
+  contents: read
+concurrency:
+  group: public-formats
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    env:
+      FORMAT_CACHE: .cache
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check format schema and local fixtures
+        run: |
+          python3 publish.py --verify
+          python3 checks.py
+      - uses: actions/cache/restore@v5
+        id: registry
+        with:
+          path: .cache
+          key: sources-v81-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sources-v81-
+      - name: Build isolated legacy Word reader
+        run: docker build -t zhijuan-convert .
+      - name: Discover and verify
+        env:
+          ALLOW_DOC: container
+          BATCH_SIZE: ${{ github.event_name == 'schedule' && '108' || '12' }}
+        run: |
+          python3 publish.py
+          python3 publish.py --verify
+      - uses: actions/cache/save@v5
+        with:
+          path: .cache
+          key: sources-v81-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numeric-catalogue
+          path: feed.json
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: discover
+    if: github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: numeric-catalogue
+          path: incoming
+      - name: Check and commit only validated JSON
+        run: |
+          test -f incoming/feed.json && test ! -L incoming/feed.json
+          cp incoming/feed.json feed.json
+          python3 -B publish.py --verify
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- feed.json
+          if ! git diff --cached --quiet; then git commit -m 'Refresh public format parameters'; fi
+      - name: Publish only to this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git push origin HEAD:main
